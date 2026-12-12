@@ -10,148 +10,156 @@
     <div class="container">
         <header>
             <div class="logo">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                     <path d="M12 2L2 7V17L12 22L22 17V7L12 2Z" stroke="#E50914" stroke-width="2" stroke-linejoin="round"/>
                     <path d="M12 22V12" stroke="#E50914" stroke-width="2" stroke-linecap="round"/>
                     <path d="M2 7L12 12L22 7" stroke="#E50914" stroke-width="2" stroke-linejoin="round"/>
                 </svg>
                 <h1>FlixPlus</h1>
             </div>
-            <div class="version">v1.0.0</div>
+            <div class="version" id="version"></div>
         </header>
 
         <div class="status-card" id="statusCard">
             <div class="status-indicator">
-                <div class="status-dot active"></div>
-                <span>Extension Active</span>
+                <div class="status-dot"></div>
+                <span id="statusTitle">Checking…</span>
             </div>
-            <p class="status-msg">Only works on netflix.com</p>
-        </div>
-
-        <div class="security-card" id="securityCard">
-            <div class="security-header">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M8 1L2 3V7C2 10.5 4.5 13.5 8 15C11.5 13.5 14 10.5 14 7V3L8 1Z" stroke="#46d369" stroke-width="1.5" stroke-linejoin="round"/>
-                    <path d="M6 8L7.5 9.5L10.5 6.5" stroke="#46d369" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-                <span class="security-title">Security Monitor</span>
-            </div>
-            <div class="security-status" id="securityStatus">
-                <div class="security-item">
-                    <span>Network Protection:</span>
-                    <span class="security-value" id="networkStatus">Active</span>
-                </div>
-                <div class="security-item">
-                    <span>File Integrity:</span>
-                    <span class="security-value" id="integrityStatus">Checking...</span>
-                </div>
-                <div class="security-item">
-                    <span>Suspicious Activity:</span>
-                    <span class="security-value" id="suspiciousCount">0</span>
-                </div>
+            <p class="status-msg" id="statusMsg"></p>
+            <div class="stats" id="stats" hidden>
+                <div class="stat"><span>Playing</span><span id="statPlaying">—</span></div>
+                <div class="stat"><span>Best offered</span><span id="statStream">—</span></div>
+                <div class="stat"><span>DRM</span><span id="statDrm">—</span></div>
             </div>
         </div>
 
         <div class="settings-section">
-            <h2>Video Quality</h2>
+            <h2>Picture enhancer <span class="badge">live</span></h2>
 
             <div class="setting-item">
                 <div class="setting-info">
-                    <label for="onlyMaxBitrate">Maximum Bitrate</label>
-                    <span class="setting-desc">Force highest available video & audio bitrate</span>
+                    <label for="enhance">Enhance picture</label>
+                    <span class="setting-desc">Adaptive sharpening and colour grading. Ctrl+Alt+Shift+E toggles A/B.</span>
                 </div>
                 <label class="toggle">
-                    <input type="checkbox" id="onlyMaxBitrate">
+                    <input type="checkbox" id="enhance">
                     <span class="toggle-slider"></span>
                 </label>
             </div>
 
-            <div class="setting-item">
-                <div class="setting-info">
-                    <label for="forceUHD">Force UHD/4K</label>
-                    <span class="setting-desc">Enable 4K on any screen (requires Widevine L1)</span>
-                </div>
-                <label class="toggle">
-                    <input type="checkbox" id="forceUHD">
-                    <span class="toggle-slider"></span>
-                </label>
+            <div class="preset-row" role="radiogroup" aria-label="Preset">
+                <button type="button" class="preset" data-preset="natural">Natural</button>
+                <button type="button" class="preset" data-preset="crisp">Crisp</button>
+                <button type="button" class="preset" data-preset="cinema">Cinema</button>
+                <button type="button" class="preset" data-preset="anime">Anime</button>
+            </div>
+
+            <div class="slider-item">
+                <label for="sharpness">Sharpness</label>
+                <input type="range" id="sharpness" min="0" max="100" step="1">
+                <output for="sharpness" data-unit="%"></output>
+            </div>
+            <div class="slider-item">
+                <label for="contrast">Contrast</label>
+                <input type="range" id="contrast" min="80" max="130" step="1">
+                <output for="contrast" data-unit="%"></output>
+            </div>
+            <div class="slider-item">
+                <label for="saturation">Saturation</label>
+                <input type="range" id="saturation" min="70" max="140" step="1">
+                <output for="saturation" data-unit="%"></output>
+            </div>
+            <div class="slider-item">
+                <label for="brightness">Brightness</label>
+                <input type="range" id="brightness" min="80" max="120" step="1">
+                <output for="brightness" data-unit="%"></output>
             </div>
 
             <div class="setting-item">
                 <div class="setting-info">
-                    <label for="alwaysUseHDR">Always Use HDR</label>
-                    <span class="setting-desc">Force HDR/Dolby Vision when available</span>
+                    <label for="adaptive">Scale-aware sharpening</label>
+                    <span class="setting-desc">Match the sharpening radius to how much the video is upscaled</span>
                 </div>
                 <label class="toggle">
-                    <input type="checkbox" id="alwaysUseHDR">
+                    <input type="checkbox" id="adaptive">
                     <span class="toggle-slider"></span>
                 </label>
             </div>
         </div>
 
         <div class="settings-section">
-            <h2>Audio</h2>
+            <h2>Stream quality <span class="badge">reload</span></h2>
 
             <div class="setting-item">
                 <div class="setting-info">
-                    <label for="useDDPandHA">Enhanced Audio</label>
-                    <span class="setting-desc">Enable Dolby Digital Plus & HE-AAC 5.1</span>
+                    <label for="resolution">Resolution target</label>
+                    <span class="setting-desc">4K needs Edge on Windows or hardware DRM, plus HDCP 2.2</span>
+                </div>
+                <select id="resolution">
+                    <option value="native">Native</option>
+                    <option value="1080">1080p</option>
+                    <option value="4k">4K</option>
+                </select>
+            </div>
+
+            <div class="setting-item">
+                <div class="setting-info">
+                    <label for="injectProfiles">Unlock codec profiles</label>
+                    <span class="setting-desc">Request AV1, VP9, HEVC and high-profile H.264, but only those this browser can decode</span>
                 </div>
                 <label class="toggle">
-                    <input type="checkbox" id="useDDPandHA">
+                    <input type="checkbox" id="injectProfiles">
                     <span class="toggle-slider"></span>
                 </label>
             </div>
 
             <div class="setting-item">
                 <div class="setting-info">
-                    <label for="useallSub">All Audio Tracks</label>
-                    <span class="setting-desc">Show all audio tracks and subtitles</span>
+                    <label for="maxBitrate">Lock highest bitrate</label>
+                    <span class="setting-desc">Keep only the best stream within the target. Turn off if it keeps buffering.</span>
                 </div>
                 <label class="toggle">
-                    <input type="checkbox" id="useallSub">
-                    <span class="toggle-slider"></span>
-                </label>
-            </div>
-        </div>
-
-        <div class="settings-section">
-            <h2>Other Features</h2>
-
-            <div class="setting-item">
-                <div class="setting-info">
-                    <label for="closeimsc">SUP Subtitles</label>
-                    <span class="setting-desc">Use SUP format instead of IMSC</span>
-                </div>
-                <label class="toggle">
-                    <input type="checkbox" id="closeimsc">
+                    <input type="checkbox" id="maxBitrate">
                     <span class="toggle-slider"></span>
                 </label>
             </div>
 
             <div class="setting-item">
                 <div class="setting-info">
-                    <label for="disableHouseholdCheck">Disable Household Check</label>
-                    <span class="setting-desc">Bypass Netflix household verification</span>
+                    <label for="hardwareDrm">Prefer hardware DRM</label>
+                    <span class="setting-desc">Try Widevine L1 first, and fall back if it isn't available</span>
                 </div>
                 <label class="toggle">
-                    <input type="checkbox" id="disableHouseholdCheck">
+                    <input type="checkbox" id="hardwareDrm">
+                    <span class="toggle-slider"></span>
+                </label>
+            </div>
+
+            <div class="setting-item">
+                <div class="setting-info">
+                    <label for="surroundAudio">Surround audio</label>
+                    <span class="setting-desc">HE-AAC 5.1 and Dolby Digital Plus, if supported</span>
+                </div>
+                <label class="toggle">
+                    <input type="checkbox" id="surroundAudio">
                     <span class="toggle-slider"></span>
                 </label>
             </div>
         </div>
 
         <div class="debug-section">
-            <button class="debug-btn" id="showPlayerInfo">Show Player Info</button>
-            <button class="debug-btn" id="showStreamSelector">Stream Selector</button>
+            <button class="debug-btn" data-action="overlay">Stats overlay</button>
+            <button class="debug-btn" data-action="netflix-stats">Netflix info</button>
+            <button class="debug-btn" data-action="stream-selector">Stream menu</button>
         </div>
 
         <footer>
-            <p class="warning">⚠ Use at your own risk. May violate Netflix ToS.</p>
-            <p class="info">Refresh Netflix after changing settings</p>
+            <p class="info" id="footerMsg">Enhancer changes apply instantly. Stream changes apply after you reload Netflix.</p>
+            <p class="warning">Use at your own risk. This may violate Netflix's terms of use.</p>
         </footer>
     </div>
 
+    <script src="../scripts/settings.js"></script>
     <script src="popup.js"></script>
 </body>
 </html>

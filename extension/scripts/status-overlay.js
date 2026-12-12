@@ -1,331 +1,138 @@
 /**
- * FlixPlus Status Overlay
- * Shows real-time video/audio quality information
- * RESTRICTED TO: netflix.com only
+ * FlixPlus status overlay — isolated world. Shows measured values only:
+ * source/display resolution, upscale factor, fps, dropped frames, the stream
+ * Netflix offered (from the manifest), DRM level and enhancer state.
+ * Toggle: Ctrl+Alt+Shift+F or the popup.
  */
-
-(function () {
+(() => {
     'use strict';
+    const state = globalThis.FlixPlusState;
+    const enh = () => globalThis.FlixPlusEnhancerInfo || {};
 
-    // Security check - only run on Netflix
-    if (!window.location.hostname.endsWith('netflix.com')) {
-        console.warn('[FlixPlus Overlay] Blocked: Not running on Netflix domain');
-        return;
-    }
+    const ROWS = [
+        ['source', 'Source'],
+        ['display', 'Display'],
+        ['scale', 'Upscale'],
+        ['fps', 'Frame rate'],
+        ['dropped', 'Dropped frames'],
+        ['stream', 'Best stream offered'],
+        ['profiles', 'Profiles added'],
+        ['drm', 'DRM'],
+        ['enhancer', 'Enhancer'],
+    ];
 
-    console.log('[FlixPlus Overlay] Initializing status overlay...');
+    let root = null, values = {}, timer = null;
+    let fpsSample = { frames: 0, time: 0, fps: null };
 
-    let overlayVisible = false;
-    let updateInterval = null;
-
-    // Create overlay UI
-    function createOverlay() {
-        const overlay = document.createElement('div');
-        overlay.id = 'flixplus-overlay';
-        overlay.innerHTML = `
-            <div class="flixplus-header">
-                <span class="flixplus-title">FlixPlus Status</span>
-                <button class="flixplus-close" id="flixplus-close">×</button>
-            </div>
-            <div class="flixplus-content">
-                <div class="flixplus-section">
-                    <div class="flixplus-label">Video Resolution</div>
-                    <div class="flixplus-value" id="fp-resolution">Detecting...</div>
-                </div>
-                <div class="flixplus-section">
-                    <div class="flixplus-label">Video Bitrate</div>
-                    <div class="flixplus-value" id="fp-video-bitrate">Detecting...</div>
-                </div>
-                <div class="flixplus-section">
-                    <div class="flixplus-label">Video Codec</div>
-                    <div class="flixplus-value" id="fp-video-codec">Detecting...</div>
-                </div>
-                <div class="flixplus-section">
-                    <div class="flixplus-label">Audio Bitrate</div>
-                    <div class="flixplus-value" id="fp-audio-bitrate">Detecting...</div>
-                </div>
-                <div class="flixplus-section">
-                    <div class="flixplus-label">Audio Codec</div>
-                    <div class="flixplus-value" id="fp-audio-codec">Detecting...</div>
-                </div>
-                <div class="flixplus-section">
-                    <div class="flixplus-label">DRM System</div>
-                    <div class="flixplus-value" id="fp-drm">Detecting...</div>
-                </div>
-                <div class="flixplus-section">
-                    <div class="flixplus-label">HDR/Dolby Vision</div>
-                    <div class="flixplus-value" id="fp-hdr">Detecting...</div>
-                </div>
-                <div class="flixplus-section">
-                    <div class="flixplus-label">Framerate</div>
-                    <div class="flixplus-value" id="fp-framerate">Detecting...</div>
-                </div>
-            </div>
-            <div class="flixplus-footer">
-                <div class="flixplus-hint">Press Ctrl+Alt+Shift+D for Netflix debug info</div>
-            </div>
-        `;
-
-        document.body.appendChild(overlay);
-
-        // Close button handler
-        document.getElementById('flixplus-close').addEventListener('click', hideOverlay);
-
-        // Drag functionality
-        makeElementDraggable(overlay);
-
-        return overlay;
-    }
-
-    // Make overlay draggable
-    function makeElementDraggable(element) {
-        let pos1 = 0, pos2 = 0, pos3 = 0, pos4 = 0;
-        const header = element.querySelector('.flixplus-header');
-
-        header.onmousedown = dragMouseDown;
-
-        function dragMouseDown(e) {
-            e.preventDefault();
-            pos3 = e.clientX;
-            pos4 = e.clientY;
-            document.onmouseup = closeDragElement;
-            document.onmousemove = elementDrag;
-        }
-
-        function elementDrag(e) {
-            e.preventDefault();
-            pos1 = pos3 - e.clientX;
-            pos2 = pos4 - e.clientY;
-            pos3 = e.clientX;
-            pos4 = e.clientY;
-            element.style.top = (element.offsetTop - pos2) + "px";
-            element.style.left = (element.offsetLeft - pos1) + "px";
-        }
-
-        function closeDragElement() {
-            document.onmouseup = null;
-            document.onmousemove = null;
-        }
-    }
-
-    // Get video element
-    function getVideoElement() {
-        const videoElement = document.querySelector('video');
-        return videoElement;
-    }
-
-    // Update overlay with current stats
-    function updateStats() {
-        const video = getVideoElement();
-
-        if (!video) {
-            document.getElementById('fp-resolution').textContent = 'No video playing';
-            return;
-        }
-
-        // Resolution
-        const width = video.videoWidth;
-        const height = video.videoHeight;
-        let resolutionText = `${width}x${height}`;
-        if (height >= 2160) resolutionText += ' (4K UHD)';
-        else if (height >= 1440) resolutionText += ' (2K QHD)';
-        else if (height >= 1080) resolutionText += ' (1080p FHD)';
-        else if (height >= 720) resolutionText += ' (720p HD)';
-        document.getElementById('fp-resolution').textContent = resolutionText;
-
-        // Framerate
-        const fps = video.getVideoPlaybackQuality ?
-            Math.round(video.getVideoPlaybackQuality().totalVideoFrames / video.currentTime) : 'N/A';
-        document.getElementById('fp-framerate').textContent = fps !== 'N/A' ? `${fps} fps` : 'N/A';
-
-        // Try to get Netflix debug info if available
-        try {
-            // Access Netflix's internal player API if available
-            if (window.netflix && window.netflix.appContext) {
-                const playerSessionId = window.netflix.appContext.state.playerApp?.getState()?.videoPlayer?.playbackStateBySessionId;
-                if (playerSessionId) {
-                    const sessionId = Object.keys(playerSessionId)[0];
-                    const playbackState = playerSessionId[sessionId];
-
-                    // Video bitrate
-                    const videoBitrate = playbackState?.currentVideoBitrate;
-                    if (videoBitrate) {
-                        const mbps = (videoBitrate / 1000000).toFixed(2);
-                        document.getElementById('fp-video-bitrate').textContent = `${mbps} Mbps`;
-                    }
-
-                    // Audio bitrate
-                    const audioBitrate = playbackState?.currentAudioBitrate;
-                    if (audioBitrate) {
-                        const kbps = (audioBitrate / 1000).toFixed(0);
-                        document.getElementById('fp-audio-bitrate').textContent = `${kbps} kbps`;
-                    }
-                }
-            }
-        } catch (e) {
-            // Netflix API not accessible, use estimates
-            const estimatedBitrate = estimateVideoBitrate(width, height);
-            document.getElementById('fp-video-bitrate').textContent = estimatedBitrate;
-        }
-
-        // Codec detection from video element
-        try {
-            const videoTracks = video.videoTracks;
-            if (videoTracks && videoTracks.length > 0) {
-                document.getElementById('fp-video-codec').textContent = 'Available via debug';
-            } else {
-                document.getElementById('fp-video-codec').textContent = detectCodecFromResolution(width, height);
-            }
-        } catch (e) {
-            document.getElementById('fp-video-codec').textContent = detectCodecFromResolution(width, height);
-        }
-
-        // Audio codec estimation
-        document.getElementById('fp-audio-codec').textContent = detectAudioCodec(height);
-
-        // DRM detection
-        detectDRM();
-
-        // HDR detection
-        detectHDR(video);
-    }
-
-    // Estimate video bitrate based on resolution
-    function estimateVideoBitrate(width, height) {
-        if (height >= 2160) return '~15-25 Mbps';
-        if (height >= 1440) return '~10-15 Mbps';
-        if (height >= 1080) return '~5-8 Mbps';
-        if (height >= 720) return '~3-5 Mbps';
-        return '~1-3 Mbps';
-    }
-
-    // Detect likely codec based on resolution
-    function detectCodecFromResolution(width, height) {
-        if (height >= 2160) return 'Likely HEVC/VP9/AV1';
-        if (height >= 1080) return 'Likely H.264/VP9';
-        return 'Likely H.264';
-    }
-
-    // Detect likely audio codec
-    function detectAudioCodec(videoHeight) {
-        if (videoHeight >= 2160) return 'Likely DD+/Atmos';
-        if (videoHeight >= 1080) return 'Likely DD+/AAC';
-        return 'Likely AAC';
-    }
-
-    // Detect DRM system
-    function detectDRM() {
-        const video = getVideoElement();
-        if (!video) return;
-
-        try {
-            const mediaKeys = video.mediaKeys;
-            if (mediaKeys) {
-                const keySystem = mediaKeys.keySystem;
-                if (keySystem.includes('widevine')) {
-                    document.getElementById('fp-drm').textContent = 'Widevine';
-                } else if (keySystem.includes('playready')) {
-                    document.getElementById('fp-drm').textContent = 'PlayReady';
-                } else if (keySystem.includes('fairplay')) {
-                    document.getElementById('fp-drm').textContent = 'FairPlay';
-                } else {
-                    document.getElementById('fp-drm').textContent = 'Unknown DRM';
-                }
-            } else {
-                document.getElementById('fp-drm').textContent = 'None detected';
-            }
-        } catch (e) {
-            document.getElementById('fp-drm').textContent = 'Detection failed';
-        }
-    }
-
-    // Detect HDR
-    function detectHDR(video) {
-        try {
-            // Check if video element has HDR metadata
-            const videoTracks = video.videoTracks;
-            let hdrText = 'SDR';
-
-            // Try to detect from video capabilities
-            if (window.matchMedia('(dynamic-range: high)').matches) {
-                hdrText = 'HDR Capable';
-            }
-
-            // Check for Dolby Vision or HDR10 in the stream
-            if (video.videoHeight >= 2160) {
-                hdrText += ' (Possible DV/HDR10)';
-            }
-
-            document.getElementById('fp-hdr').textContent = hdrText;
-        } catch (e) {
-            document.getElementById('fp-hdr').textContent = 'Unknown';
-        }
-    }
-
-    // Show overlay
-    function showOverlay() {
-        let overlay = document.getElementById('flixplus-overlay');
-        if (!overlay) {
-            overlay = createOverlay();
-        }
-        overlay.style.display = 'block';
-        overlayVisible = true;
-
-        // Start updating stats
-        updateStats();
-        updateInterval = setInterval(updateStats, 2000);
-    }
-
-    // Hide overlay
-    function hideOverlay() {
-        const overlay = document.getElementById('flixplus-overlay');
-        if (overlay) {
-            overlay.style.display = 'none';
-        }
-        overlayVisible = false;
-
-        // Stop updating
-        if (updateInterval) {
-            clearInterval(updateInterval);
-            updateInterval = null;
-        }
-    }
-
-    // Toggle overlay
-    function toggleOverlay() {
-        if (overlayVisible) {
-            hideOverlay();
-        } else {
-            showOverlay();
-        }
-    }
-
-    // Keyboard shortcut: Ctrl+Alt+Shift+F
-    document.addEventListener('keydown', (e) => {
-        if (e.ctrlKey && e.altKey && e.shiftKey && e.keyCode === 70) {
-            e.preventDefault();
-            toggleOverlay();
-        }
-    });
-
-    // Listen for messages from popup
-    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-        if (message.type === 'toggleOverlay') {
-            toggleOverlay();
-            sendResponse({ success: true });
-        } else if (message.type === 'updateSettings') {
-            if (window.flixPlus) {
-                window.flixPlus.updateSettings(message.settings);
-            }
-        }
-    });
-
-    // Expose API
-    window.flixPlusOverlay = {
-        show: showOverlay,
-        hide: hideOverlay,
-        toggle: toggleOverlay
+    const el = (tag, cls, text) => {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text != null) n.textContent = text;
+        return n;
     };
 
-    console.log('[FlixPlus Overlay] Ready! Press Ctrl+Alt+Shift+F to toggle');
+    function build() {
+        root = el('div');
+        root.id = 'flixplus-overlay';
+        const header = el('div', 'flixplus-header');
+        const close = el('button', 'flixplus-close', '×');
+        close.type = 'button';
+        close.setAttribute('aria-label', 'Close');
+        close.addEventListener('click', hide);
+        header.append(el('span', 'flixplus-title', 'FlixPlus'), close);
+
+        const content = el('div', 'flixplus-content');
+        for (const [key, label] of ROWS) {
+            const row = el('div', 'flixplus-section');
+            values[key] = el('div', 'flixplus-value', '—');
+            row.append(el('div', 'flixplus-label', label), values[key]);
+            content.append(row);
+        }
+        const footer = el('div', 'flixplus-footer');
+        footer.append(el('div', 'flixplus-hint', 'Ctrl+Alt+Shift+E toggles enhancer · Ctrl+Alt+Shift+D Netflix stats'));
+        root.append(header, content, footer);
+        document.body.append(root);
+        draggable(root, header);
+    }
+
+    function draggable(node, handle) {
+        handle.addEventListener('pointerdown', (e) => {
+            if (e.target.closest('button')) return;
+            const startX = e.clientX - node.offsetLeft, startY = e.clientY - node.offsetTop;
+            const move = (ev) => {
+                node.style.left = `${ev.clientX - startX}px`;
+                node.style.top = `${ev.clientY - startY}px`;
+                node.style.right = 'auto';
+            };
+            const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
+            addEventListener('pointermove', move);
+            addEventListener('pointerup', up);
+        });
+    }
+
+    const label = (h) => (h >= 2160 ? '4K' : h >= 1440 ? 'QHD' : h >= 1080 ? 'FHD' : h >= 720 ? 'HD' : 'SD');
+    const set = (key, text, good) => {
+        values[key].textContent = text;
+        values[key].classList.toggle('good', !!good);
+    };
+
+    function refresh() {
+        const v = document.querySelector('video');
+        const p = state.page;
+        if (!v || !v.videoWidth) {
+            set('source', 'No video playing');
+        } else {
+            set('source', `${v.videoWidth}×${v.videoHeight} (${label(v.videoHeight)})`, v.videoHeight >= 1080);
+            const r = v.getBoundingClientRect();
+            const dpr = devicePixelRatio;
+            set('display', `${Math.round(r.width * dpr)}×${Math.round(r.height * dpr)} px`);
+            const scale = Math.min(r.width * dpr / v.videoWidth, r.height * dpr / v.videoHeight);
+            set('scale', `${scale.toFixed(2)}×`);
+
+            const q = v.getVideoPlaybackQuality?.();
+            if (q) {
+                const now = performance.now();
+                if (fpsSample.time) {
+                    fpsSample.fps = ((q.totalVideoFrames - fpsSample.frames) * 1000) / (now - fpsSample.time);
+                }
+                fpsSample = { frames: q.totalVideoFrames, time: now, fps: fpsSample.fps };
+                set('fps', fpsSample.fps != null && !v.paused ? `${fpsSample.fps.toFixed(1)} fps` : '—');
+                const pct = q.totalVideoFrames ? (100 * q.droppedVideoFrames) / q.totalVideoFrames : 0;
+                set('dropped', `${q.droppedVideoFrames} (${pct.toFixed(2)}%)`, pct < 0.5);
+            }
+        }
+
+        const s = p.stream;
+        set('stream', s ? [s.width && s.height ? `${s.width}×${s.height}` : null, s.kbps ? `${(s.kbps / 1000).toFixed(1)} Mbps` : null, s.profile].filter(Boolean).join(' · ') : 'Waiting for manifest', s?.height >= 1080);
+        set('profiles', p.profiles ? `+${p.profiles.added} (of ${p.profiles.total})` : p.ready ? 'Not requested yet' : 'Hook not loaded');
+        set('drm', p.drm ? `${p.drm.keySystem.replace(/^com\./, '')}${p.drm.robustness === 'HW_SECURE_ALL' ? ' · hardware' : ''}` : '—', p.drm?.robustness === 'HW_SECURE_ALL');
+
+        const e = enh();
+        const st = state.settings;
+        set('enhancer', st.enhance && e.active ? `${st.preset} · σ ${e.sigma.toFixed(2)} · ${Math.round(e.amount * 100)}%` : 'Off', st.enhance && e.active);
+    }
+
+    function show() {
+        if (!root) build();
+        root.style.display = 'block';
+        refresh();
+        timer ??= setInterval(refresh, 1000);
+    }
+
+    function hide() {
+        if (root) root.style.display = 'none';
+        clearInterval(timer);
+        timer = null;
+    }
+
+    const toggle = () => (root?.style.display === 'block' ? hide() : show());
+
+    document.addEventListener('keydown', (e) => {
+        if (e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyF') {
+            e.preventDefault();
+            toggle();
+        }
+    }, true);
+
+    globalThis.FlixPlusOverlay = { show, hide, toggle };
 })();

@@ -1,208 +1,120 @@
-// FlixPlus Popup Controller
+// FlixPlus popup controller
+(() => {
+    'use strict';
+    const { DEFAULTS, PRESETS } = globalThis.FLIXPLUS;
+    const ENHANCER_KEYS = ['sharpness', 'contrast', 'saturation', 'brightness'];
+    const STREAM_KEYS = new Set(['resolution', 'injectProfiles', 'maxBitrate', 'hardwareDrm', 'surroundAudio']);
+    const $ = (id) => document.getElementById(id);
 
-document.addEventListener('DOMContentLoaded', async () => {
-    // Default settings
-    const defaultSettings = {
-        disableHouseholdCheck: true,
-        useDDPandHA: true,
-        alwaysUseHDR: false,
-        onlyMaxBitrate: true,
-        useallSub: true,
-        closeimsc: true,
-        forceUHD: false
+    let settings = { ...DEFAULTS };
+    let netflixTab = null;
+
+    $('version').textContent = `v${chrome.runtime.getManifest().version}`;
+
+    function render() {
+        for (const [key, value] of Object.entries(settings)) {
+            const input = $(key);
+            if (!input) continue;
+            if (input.type === 'checkbox') input.checked = !!value;
+            else input.value = value;
+            const out = document.querySelector(`output[for="${key}"]`);
+            if (out) out.textContent = `${value}${out.dataset.unit || ''}`;
+        }
+        document.querySelectorAll('.preset').forEach((b) => {
+            const on = b.dataset.preset === settings.preset;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-checked', String(on));
+        });
+        document.body.classList.toggle('enhancer-off', !settings.enhance);
+    }
+
+    const save = (patch) => {
+        Object.assign(settings, patch);
+        render();
+        return chrome.storage.sync.set(patch);
     };
 
-    // Load current settings
-    const settings = await chrome.storage.sync.get(defaultSettings);
-
-    // Set toggle states
-    Object.keys(settings).forEach(key => {
-        const toggle = document.getElementById(key);
-        if (toggle) {
-            toggle.checked = settings[key];
-        }
-    });
-
-    // Add event listeners to all toggles
-    document.querySelectorAll('.toggle input').forEach(toggle => {
-        toggle.addEventListener('change', async (e) => {
-            const settingKey = e.target.id;
-            const settingValue = e.target.checked;
-
-            // Save to storage
-            await chrome.storage.sync.set({ [settingKey]: settingValue });
-
-            // Try to update active tab if it's Netflix
-            try {
-                const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-                if (tab && tab.url && tab.url.includes('netflix.com')) {
-                    chrome.tabs.sendMessage(tab.id, {
-                        type: 'updateSettings',
-                        settings: { [settingKey]: settingValue }
-                    }).catch(() => {
-                        // Tab might not have content script loaded yet
-                        console.log('Content script not ready, settings saved for next page load');
-                    });
-                }
-            } catch (err) {
-                console.log('Could not update active tab:', err);
+    // Toggles and select
+    document.querySelectorAll('input[type="checkbox"], select').forEach((input) => {
+        input.addEventListener('change', () => {
+            save({ [input.id]: input.type === 'checkbox' ? input.checked : input.value });
+            if (STREAM_KEYS.has(input.id)) {
+                $('footerMsg').textContent = 'Saved. Reload the Netflix tab to apply.';
             }
-
-            // Show visual feedback
-            showFeedback();
         });
     });
 
-    // Debug buttons
-    document.getElementById('showPlayerInfo').addEventListener('click', async () => {
-        executeInNetflix('switchPlayerInfo');
+    // Sliders: update the label right away and save with a short debounce (storage.sync write limits).
+    let sliderTimer = null;
+    const pending = {};
+    ENHANCER_KEYS.forEach((key) => {
+        $(key).addEventListener('input', (e) => {
+            pending[key] = Number(e.target.value);
+            Object.assign(settings, pending, { preset: 'custom' });
+            render();
+            clearTimeout(sliderTimer);
+            sliderTimer = setTimeout(() => {
+                chrome.storage.sync.set({ ...pending, preset: 'custom' });
+                for (const k in pending) delete pending[k];
+            }, 120);
+        });
     });
 
-    document.getElementById('showStreamSelector').addEventListener('click', async () => {
-        executeInNetflix('switchStreamSelector');
+    document.querySelectorAll('.preset').forEach((b) => {
+        b.addEventListener('click', () => save({ preset: b.dataset.preset, enhance: true, ...PRESETS[b.dataset.preset] }));
     });
 
-    // Check if current tab is Netflix
-    try {
+    // Tools
+    document.querySelectorAll('.debug-btn').forEach((b) => {
+        b.addEventListener('click', async () => {
+            if (!netflixTab) return;
+            const action = b.dataset.action;
+            const msg = action === 'overlay' ? { type: 'toggleOverlay' } : { type: 'netflixCommand', command: action };
+            try {
+                await chrome.tabs.sendMessage(netflixTab.id, msg);
+            } catch {
+                $('footerMsg').textContent = 'Reload the Netflix tab, then try again.';
+            }
+        });
+    });
+
+    async function refreshStatus() {
+        const card = $('statusCard');
+        const dot = card.querySelector('.status-dot');
+        if (!netflixTab) {
+            dot.classList.remove('active');
+            $('statusTitle').textContent = 'Not on Netflix';
+            $('statusMsg').textContent = 'Open netflix.com to use FlixPlus.';
+            document.querySelectorAll('.debug-btn').forEach((b) => { b.disabled = true; });
+            return;
+        }
+        try {
+            const s = await chrome.tabs.sendMessage(netflixTab.id, { type: 'getState' });
+            dot.classList.add('active');
+            $('statusTitle').textContent = s.page?.ready ? 'Active on Netflix' : 'Active (reload to enable stream unlock)';
+            $('statusMsg').textContent = '';
+            $('stats').hidden = false;
+            $('statPlaying').textContent = s.video?.width ? `${s.video.width}×${s.video.height}` : 'Nothing playing';
+            const st = s.page?.stream;
+            $('statStream').textContent = st?.height
+                ? `${st.width}×${st.height}${st.kbps ? ` · ${(st.kbps / 1000).toFixed(1)} Mbps` : ''}`
+                : 'Waiting for manifest';
+            $('statDrm').textContent = s.page?.drm
+                ? (s.page.drm.robustness === 'HW_SECURE_ALL' ? 'Hardware (L1)' : 'Software')
+                : '—';
+        } catch {
+            dot.classList.remove('active');
+            $('statusTitle').textContent = 'Reload the Netflix tab';
+            $('statusMsg').textContent = 'FlixPlus was installed or updated after this tab was opened.';
+        }
+    }
+
+    (async () => {
+        settings = await chrome.storage.sync.get(DEFAULTS);
+        render();
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        const statusCard = document.getElementById('statusCard');
-
-        if (tab && tab.url && tab.url.includes('netflix.com')) {
-            statusCard.querySelector('.status-indicator span').textContent = 'Active on Netflix';
-            statusCard.querySelector('.status-msg').textContent = 'Extension is running on this page';
-        } else {
-            statusCard.querySelector('.status-dot').classList.remove('active');
-            statusCard.querySelector('.status-indicator span').textContent = 'Not on Netflix';
-            statusCard.querySelector('.status-msg').textContent = 'Navigate to netflix.com to use FlixPlus';
-        }
-    } catch (err) {
-        console.log('Could not check current tab:', err);
-    }
-
-    // Load security status
-    loadSecurityStatus();
-
-    // Refresh security status every 5 seconds
-    setInterval(loadSecurityStatus, 5000);
-});
-
-// Load and display security status
-async function loadSecurityStatus() {
-    try {
-        // Get security data from storage
-        const data = await chrome.storage.local.get([
-            'securityStatus',
-            'securityWarning',
-            'lastIntegrityCheck',
-            'integrityWarning'
-        ]);
-
-        // Update network protection status
-        const networkStatus = document.getElementById('networkStatus');
-        if (networkStatus) {
-            networkStatus.textContent = 'Active';
-            networkStatus.className = 'security-value';
-        }
-
-        // Update file integrity status
-        const integrityStatus = document.getElementById('integrityStatus');
-        if (integrityStatus && data.lastIntegrityCheck) {
-            const check = data.lastIntegrityCheck;
-            if (check.result && check.result.verified) {
-                integrityStatus.textContent = '✓ Verified';
-                integrityStatus.className = 'security-value';
-            } else if (check.result && !check.result.verified) {
-                integrityStatus.textContent = '✗ Failed';
-                integrityStatus.className = 'security-value error';
-            } else {
-                integrityStatus.textContent = 'Unknown';
-                integrityStatus.className = 'security-value warning';
-            }
-        } else if (integrityStatus) {
-            integrityStatus.textContent = 'Pending';
-            integrityStatus.className = 'security-value warning';
-        }
-
-        // Update suspicious activity count
-        const suspiciousCount = document.getElementById('suspiciousCount');
-        if (suspiciousCount && data.securityStatus) {
-            const count = data.securityStatus.suspiciousActivities || 0;
-            suspiciousCount.textContent = count;
-            if (count > 0) {
-                suspiciousCount.className = 'security-value warning';
-            } else {
-                suspiciousCount.className = 'security-value';
-            }
-        }
-
-        // Show warning if integrity check failed
-        if (data.integrityWarning) {
-            const securityCard = document.getElementById('securityCard');
-            if (securityCard && !document.getElementById('integrityWarningMsg')) {
-                const warning = document.createElement('div');
-                warning.id = 'integrityWarningMsg';
-                warning.style.cssText = 'color: #ff4444; font-size: 11px; margin-top: 8px; font-weight: 600;';
-                warning.textContent = '⚠️ File integrity warning! Check console.';
-                securityCard.appendChild(warning);
-            }
-        }
-
-        // Show warning if suspicious activity detected
-        if (data.securityWarning) {
-            const securityCard = document.getElementById('securityCard');
-            if (securityCard && !document.getElementById('securityWarningMsg')) {
-                const warning = document.createElement('div');
-                warning.id = 'securityWarningMsg';
-                warning.style.cssText = 'color: #f59f00; font-size: 11px; margin-top: 8px; font-weight: 600;';
-                warning.textContent = '⚠️ Suspicious activity detected!';
-                securityCard.appendChild(warning);
-            }
-        }
-    } catch (err) {
-        console.log('Could not load security status:', err);
-    }
-}
-
-// Execute code in Netflix tab
-async function executeInNetflix(functionName) {
-    try {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tab && tab.url && tab.url.includes('netflix.com')) {
-            await chrome.scripting.executeScript({
-                target: { tabId: tab.id },
-                func: (fnName) => {
-                    try {
-                        // Call function without eval
-                        if (fnName === 'switchPlayerInfo' && window.flixPlusUHD) {
-                            window.flixPlusUHD.switchPlayerInfo();
-                        } else if (fnName === 'switchStreamSelector' && window.flixPlusUHD) {
-                            window.flixPlusUHD.switchStreamSelector();
-                        }
-                    } catch (e) {
-                        console.error('FlixPlus: Failed to execute command', e);
-                    }
-                },
-                args: [functionName]
-            });
-        } else {
-            alert('Please navigate to Netflix first');
-        }
-    } catch (err) {
-        console.error('Failed to execute in Netflix:', err);
-        alert('Please refresh the Netflix page and try again');
-    }
-}
-
-// Show feedback when settings change
-function showFeedback() {
-    const statusMsg = document.querySelector('.status-msg');
-    const originalText = statusMsg.textContent;
-
-    statusMsg.textContent = 'Settings saved! Refresh Netflix page.';
-    statusMsg.style.color = '#46d369';
-
-    setTimeout(() => {
-        statusMsg.textContent = originalText;
-        statusMsg.style.color = '';
-    }, 2000);
-}
+        netflixTab = tab?.url?.startsWith('https://www.netflix.com/') ? tab : null;
+        refreshStatus();
+        setInterval(refreshStatus, 2000);
+    })();
+})();

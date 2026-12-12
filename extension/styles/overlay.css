@@ -81,6 +81,8 @@
     color: #ffffff;
     font-weight: 600;
     text-align: right;
+    max-width: 60%;
+    word-break: break-word;
 }
 
 .flixplus-footer {
@@ -95,10 +97,7 @@
     text-align: center;
 }
 
-/* Highlight high quality values */
-.flixplus-value:contains("4K"),
-.flixplus-value:contains("2K"),
-.flixplus-value:contains("HDR"),
-.flixplus-value:contains("Atmos") {
+/* Highlight good values */
+.flixplus-value.good {
     color: #46d369;
 }
