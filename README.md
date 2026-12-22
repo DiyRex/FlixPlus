@@ -43,7 +43,7 @@ Shows measured values only: source and display resolution, upscale factor, fps, 
 |---|---|
 | Edge on Windows, HEVC Video Extension, HDCP 2.2 display, Premium plan | 4K / HDR / Atmos |
 | Chrome on Windows with hardware Widevine (L1) | 1080p, sometimes higher |
-| Chrome or Firefox on macOS / Linux (Widevine L3) | Usually 720p to 1080p, depending on what Netflix licenses |
+| Chrome or Firefox on macOS / Linux (Widevine L3) | Depends on what Netflix offers for the title; can be as low as 540p (seen in Chrome on macOS) |
 
 Spoofing can only remove limits that Netflix enforces in JavaScript. Netflix's DRM licence server and HDCP checks still decide the final resolution, and the enhancer then makes the best of whatever stream you get.
 
@@ -84,11 +84,4 @@ Techniques were studied from these projects:
 
 ## Changelog
 
-### v2.0.0
-- Rewrote the extension for MV3: the hooks now run in the page world, so they actually reach Netflix's player.
-- New adaptive picture enhancer with presets, live sliders and an A/B toggle.
-- Codec profiles are injected only when the browser really supports them. A resolution cap applies to the stream filter.
-- The stats overlay now shows measured values instead of estimates.
-- Removed the player-core replacement (its bundled file was empty) and the household-check bypass.
-- Removed the security monitor and integrity checker, which ran in the isolated world and protected nothing.
-- Permissions reduced to `storage` plus netflix.com.
+See [CHANGELOG.md](CHANGELOG.md).
