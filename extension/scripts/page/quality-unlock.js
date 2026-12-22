@@ -15,7 +15,19 @@
  */
 (() => {
     'use strict';
-    const { DEFAULTS, STORAGE_KEY, MSG_PAGE, MSG_BRIDGE } = globalThis.FLIXPLUS;
+    // Keep in sync with settings.js. It can't be shared: Chrome injects a given
+    // file only once per document, so listing settings.js for both worlds leaves
+    // it undefined here.
+    const STORAGE_KEY = 'flixplus:settings';
+    const MSG_PAGE = 'flixplus:page';
+    const MSG_BRIDGE = 'flixplus:bridge';
+    const DEFAULTS = {
+        resolution: '1080',
+        injectProfiles: true,
+        maxBitrate: true,
+        hardwareDrm: true,
+        surroundAudio: true,
+    };
 
     let settings = { ...DEFAULTS };
     try {
@@ -120,44 +132,67 @@
     }
 
     // --------------------------------------------- manifest request (outgoing)
-    const patched = new WeakSet();
-    function findManifestParams(obj, depth = 0) {
-        if (!obj || typeof obj !== 'object' || depth > 4) return null;
-        if (Array.isArray(obj.profiles) && ('viewableId' in obj || 'viewableIds' in obj)) return obj;
-        for (const key of ['params', 'payload', 'data', 'body', 'request']) {
-            const hit = findManifestParams(obj[key], depth + 1);
-            if (hit) return hit;
+    // Netflix changes how these messages are nested, so search for the parts we
+    // need instead of assuming a path. Bounded, and only run on JSON text that
+    // mentions the right keys, so ordinary JSON traffic stays cheap.
+    function findAll(root, match, maxDepth = 8) {
+        const hits = [];
+        const seen = new Set();
+        const queue = [[root, 0]];
+        for (let i = 0; i < queue.length && i < 5000; i++) {
+            const [node, depth] = queue[i];
+            if (!node || typeof node !== 'object' || seen.has(node)) continue;
+            seen.add(node);
+            if (match(node)) { hits.push(node); continue; }
+            if (depth < maxDepth) for (const child of Object.values(node)) queue.push([child, depth + 1]);
         }
-        return null;
+        return hits;
     }
+
+    // Counters shown in the popup, to tell "never saw it" from "didn't understand it".
+    const probe = { requests: 0, manifests: 0, unmatched: 0 };
+    const count = (key) => { probe[key]++; report('probe', { ...probe }); };
+
+    const patched = new WeakSet();
+    const isVideoProfile = (p) => typeof p === 'string' && /^(playready-h264|h264|vp9|av1|hevc)/.test(p);
+    const hasVideoProfiles = (o) => Array.isArray(o.profiles) && o.profiles.some(isVideoProfile);
 
     const realStringify = JSON.stringify;
     JSON.stringify = function (value, ...rest) {
-        if (settings.injectProfiles && value && typeof value === 'object') {
-            try {
-                const params = findManifestParams(value);
-                if (params && !patched.has(params)) {
-                    patched.add(params);
-                    const before = params.profiles.length;
-                    const have = new Set(params.profiles);
-                    for (const p of buildProfiles()) if (!have.has(p)) params.profiles.push(p);
-                    report('profiles', { added: params.profiles.length - before, total: params.profiles.length });
-                    log(`manifest request: +${params.profiles.length - before} profiles`);
-                }
-            } catch (e) { log('profile injection skipped', e); }
-        }
-        return realStringify.call(this, value, ...rest);
+        const text = realStringify.call(this, value, ...rest);
+        if (!settings.injectProfiles || typeof text !== 'string' || !value || typeof value !== 'object'
+            || !text.includes('"profiles"') || !text.includes('"viewableId')) return text;
+        try {
+            let changed = false;
+            for (const params of findAll(value, hasVideoProfiles)) {
+                if (patched.has(params)) continue;
+                patched.add(params);
+                const have = new Set(params.profiles);
+                const added = buildProfiles().filter((p) => !have.has(p));
+                params.profiles = [...params.profiles, ...added];
+                changed = true;
+                count('requests');
+                report('profiles', { added: added.length, total: params.profiles.length });
+                log(`manifest request: +${added.length} profiles`);
+            }
+            if (changed) return realStringify.call(this, value, ...rest);
+        } catch (e) { log('profile injection skipped', e); }
+        return text;
     };
 
     // -------------------------------------------- manifest response (incoming)
     const bitrateOf = (s) => Number(s?.bitrate) || 0;
-    const heightOf = (s) => Number(s?.res_h ?? s?.height) || 0;
+    // Netflix has used both snake_case and camelCase manifests; accept either.
+    const heightOf = (s) => Number(s?.resH ?? s?.res_h ?? s?.height) || 0;
+    const widthOf = (s) => Number(s?.resW ?? s?.res_w ?? s?.width) || 0;
+    const videoTracksOf = (m) => m.videoTracks ?? m.video_tracks;
+    const audioTracksOf = (m) => m.audioTracks ?? m.audio_tracks;
 
     function filterStreams(manifest) {
         const cap = capHeight();
         let best = null;
-        for (const track of manifest.video_tracks || []) {
-            if (!Array.isArray(track.streams) || track.streams.length < 2) continue;
+        for (const track of videoTracksOf(manifest) || []) {
+            if (!Array.isArray(track.streams) || !track.streams.length) continue;
             const allowed = track.streams.filter((s) => heightOf(s) <= cap);
             let keep = allowed.length ? allowed : track.streams;
             if (settings.maxBitrate) keep = [keep.reduce((a, b) => (bitrateOf(b) > bitrateOf(a) ? b : a))];
@@ -166,7 +201,7 @@
             if (!best || bitrateOf(top) > bitrateOf(best)) best = top;
         }
         if (settings.maxBitrate) {
-            for (const track of manifest.audio_tracks || []) {
+            for (const track of audioTracksOf(manifest) || []) {
                 if (Array.isArray(track.streams) && track.streams.length > 1) {
                     track.streams = [track.streams.reduce((a, b) => (bitrateOf(b) > bitrateOf(a) ? b : a))];
                 }
@@ -174,23 +209,38 @@
         }
         if (best) {
             report('stream', {
-                width: Number(best.res_w ?? best.width) || null,
+                width: widthOf(best) || null,
                 height: heightOf(best) || null,
                 kbps: bitrateOf(best) || null,
-                profile: best.content_profile || null,
+                profile: best.contentProfile ?? best.content_profile ?? null,
             });
         }
+    }
+
+    const hasVideoTracks = (o) => Array.isArray(videoTracksOf(o));
+    function handleResponse(result) {
+        try {
+            const manifests = findAll(result, hasVideoTracks);
+            if (!manifests.length) return count('unmatched');
+            for (const manifest of manifests) {
+                filterStreams(manifest);
+                count('manifests');
+            }
+        } catch (e) { log('stream filter skipped', e); }
     }
 
     const realParse = JSON.parse;
     JSON.parse = function (...args) {
         const result = realParse.apply(this, args);
-        if (result && typeof result === 'object' && (settings.maxBitrate || TARGET)) {
-            const manifest = result.video_tracks ? result : result.result?.video_tracks ? result.result : null;
-            if (manifest) {
-                try { filterStreams(manifest); } catch (e) { log('stream filter skipped', e); }
-            }
-        }
+        if (result && typeof result === 'object' && /"video(?:_t|T)racks"/.test(String(args[0]))) handleResponse(result);
+        return result;
+    };
+
+    // Response.json() parses natively and never calls JSON.parse.
+    const realJson = Response.prototype.json;
+    Response.prototype.json = async function () {
+        const result = await realJson.call(this);
+        if (findAll(result, hasVideoTracks).length) handleResponse(result);
         return result;
     };
 

@@ -27,7 +27,7 @@ Shows measured values only: source and display resolution, upscale factor, fps, 
 
 | Script | World | When | Role |
 |---|---|---|---|
-| `scripts/settings.js` | both | start | Shared defaults and presets |
+| `scripts/settings.js` | isolated + popup | `document_start` | Shared defaults and presets |
 | `scripts/page/quality-unlock.js` | **MAIN** | `document_start` | Spoofs the display, patches MediaCapabilities and EME, hooks `JSON.stringify` (manifest request) and `JSON.parse` (manifest response) |
 | `scripts/bridge.js` | isolated | `document_start` | Copies settings into `localStorage` so the page hook can read them synchronously, relays reports and popup commands |
 | `scripts/enhancer.js` | isolated | `document_end` | SVG unsharp mask and CSS colour filters on the `<video>`, re-tuned on resize and when the source resolution changes |

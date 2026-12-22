@@ -1,6 +1,7 @@
 /**
- * FlixPlus shared settings. Loaded in the popup, the isolated content world
- * and the page (MAIN) world, so it must stay dependency-free.
+ * FlixPlus shared settings. Loaded in the popup and the isolated content world.
+ * The page (MAIN) world script keeps its own copy of the stream defaults and
+ * message names (see page/quality-unlock.js); change both together.
  */
 (() => {
     'use strict';

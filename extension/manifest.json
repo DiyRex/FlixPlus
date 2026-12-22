@@ -29,7 +29,7 @@
     },
     {
       "matches": ["https://www.netflix.com/*"],
-      "js": ["scripts/settings.js", "scripts/page/quality-unlock.js"],
+      "js": ["scripts/page/quality-unlock.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },

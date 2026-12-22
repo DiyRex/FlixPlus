@@ -96,9 +96,15 @@
             $('stats').hidden = false;
             $('statPlaying').textContent = s.video?.width ? `${s.video.width}×${s.video.height}` : 'Nothing playing';
             const st = s.page?.stream;
+            const pr = s.page?.probe;
             $('statStream').textContent = st?.height
                 ? `${st.width}×${st.height}${st.kbps ? ` · ${(st.kbps / 1000).toFixed(1)} Mbps` : ''}`
+                : pr?.manifests ? 'Seen, but no resolutions listed'
+                : pr?.unmatched ? 'Unknown manifest format'
                 : 'Waiting for manifest';
+            $('statProfiles').textContent = s.page?.profiles
+                ? `+${s.page.profiles.added} (of ${s.page.profiles.total})`
+                : 'Request not seen';
             $('statDrm').textContent = s.page?.drm
                 ? (s.page.drm.robustness === 'HW_SECURE_ALL' ? 'Hardware (L1)' : 'Software')
                 : '—';
